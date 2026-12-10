@@ -1123,6 +1123,8 @@ function relTime(t){
   return m>0?`in ${span}`:m===0?'now':`${span} late`;
 }
 // Smaller = call sooner. A callback that has come due beats everything, even days-overdue follow-ups.
+// Leads put back to New after being worked (requeued_at set) go after the never-called ones.
+const qOrd=(a,b)=>(a.requeued_at?1:0)-(b.requeued_at?1:0)||a.id-b.id;
 function dueRank(l){
   const at=timedAt(l);
   if(at!=null) return at<=Date.now()?at-1e13:at;
@@ -1233,7 +1235,7 @@ function renderGrouped(rows){
   const buckets={}; order.forEach(k=>buckets[k]=[]);
   rows.forEach(l=>buckets[bucketLabel(l.follow_up_date)].push(l));
   return order.filter(k=>buckets[k].length).map(k=>{
-    const items=buckets[k].slice().sort((a,b)=>dueRank(a)-dueRank(b)||a.id-b.id);
+    const items=buckets[k].slice().sort((a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b));
     return `<div class="ghead ${k==='Overdue'?'g-over':k==='Today'?'g-today':''}">${k}<b>${items.length}</b></div>`+items.map(rowHtml).join('');
   }).join('');
 }
@@ -1250,8 +1252,8 @@ function renderToday(rows){
     else if(l.follow_up_date===t) g.today.push(l);
     else g.fresh.push(l);
   });
-  ['now','over','later'].forEach(k=>g[k].sort((a,b)=>dueRank(a)-dueRank(b)||a.id-b.id));
-  g.today.sort((a,b)=>a.id-b.id); g.fresh.sort((a,b)=>a.id-b.id);
+  ['now','over','later'].forEach(k=>g[k].sort((a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b)));
+  g.today.sort(qOrd); g.fresh.sort(qOrd);
   return [['now','Call back now','g-over'],['over','Overdue follow-ups','g-over'],['today','Due today','g-today'],['later','Callbacks later today','g-today'],['fresh','New leads · never called','']].filter(([k])=>g[k].length)
     .map(([k,t,c])=>`<div class="ghead ${c}">${t}<b>${g[k].length}</b></div>`+g[k].map(rowHtml).join('')).join('');
 }
@@ -1275,7 +1277,7 @@ function renderTable(){
       if(s==='num') return a.id-b.id;
       if(s==='recent') return (b.last_contacted||'').localeCompare(a.last_contacted||'');
       const ra=a.follow_up_date?dueRank(a):a.status==='new'?-1e15:9e15, rb=b.follow_up_date?dueRank(b):b.status==='new'?-1e15:9e15;
-      return ra-rb||a.id-b.id;
+      return ra-rb||qOrd(a,b);
     });
     $('#table').innerHTML=head+rows.map(rowHtml).join('');
   }
@@ -1322,9 +1324,9 @@ const colMore={}, colOpen={closed:store.get('advanta_closed_open')==='1'};
 const DATED=['no_answer','voicemail','messaged','follow','interested'];
 
 function stageSort(g){
-  if(g.k==='booked') return (a,b)=>(a.meeting_at||'9').localeCompare(b.meeting_at||'9')||a.id-b.id;
+  if(g.k==='booked') return (a,b)=>(a.meeting_at||'9').localeCompare(b.meeting_at||'9')||qOrd(a,b);
   if(g.k==='client'||g.k==='closed') return (a,b)=>(b.last_contacted||'').localeCompare(a.last_contacted||'')||b.id-a.id;
-  return (a,b)=>dueRank(a)-dueRank(b)||a.id-b.id;
+  return (a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b);
 }
 function cardDue(l,g){
   if(upcoming(l)) return fmtDue(l);
@@ -1418,7 +1420,7 @@ function refocus(root,sel){ if(!sel) return; const el=root.querySelector(sel); i
 function renderPins(){
   const el=$('#pins'), r=$('#repF').value, fsel=focusSel(el);
   const list=leads.filter(l=>l.pinned_at&&(r==='all'||(r==='mine'?l.rep===me:l.rep===r)))
-    .sort((a,b)=>String(b.pinned_at).localeCompare(String(a.pinned_at))||a.id-b.id);
+    .sort((a,b)=>String(b.pinned_at).localeCompare(String(a.pinned_at))||qOrd(a,b));
   el.hidden=!list.length;
   if(list.length){
     if(!el.firstChild) el.innerHTML='<div class="pins-h"></div><div class="pins-l"></div>';
@@ -2361,7 +2363,7 @@ setInterval(()=>{ if(tab==='home'&&!document.hidden&&!saving&&Date.now()-homeAt>
 // new leads. A callback set for later today waits for its time (its reminder pops up then).
 function homeQueue(kind){
   const t=todayStr(), now=Date.now(), mine=leads.filter(l=>l.rep===me&&!CLOSED.includes(l.status));
-  if(kind==='new'){ const q=mine.filter(l=>l.status==='new').sort((a,b)=>a.id-b.id); q.nDue=0; return q; }
+  if(kind==='new'){ const q=mine.filter(l=>l.status==='new').sort(qOrd); q.nDue=0; return q; }
   const g={now:[],over:[],today:[],fresh:[]};
   mine.forEach(l=>{
     const at=timedAt(l);
@@ -2370,8 +2372,8 @@ function homeQueue(kind){
     else if(l.follow_up_date===t) g.today.push(l);
     else if(l.status==='new') g.fresh.push(l);
   });
-  g.now.sort((a,b)=>dueRank(a)-dueRank(b)||a.id-b.id); g.over.sort((a,b)=>dueRank(a)-dueRank(b)||a.id-b.id);
-  g.today.sort((a,b)=>a.id-b.id); g.fresh.sort((a,b)=>a.id-b.id);
+  g.now.sort((a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b)); g.over.sort((a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b));
+  g.today.sort(qOrd); g.fresh.sort(qOrd);
   const q=[...g.now,...g.over,...g.today,...g.fresh]; q.nDue=q.length-g.fresh.length;
   return q;
 }
@@ -2463,7 +2465,7 @@ function renderHome(){
     if(at!=null){ if(l.follow_up_date===t) timed.push({l,at}); return; }
     if(l.follow_up_date&&l.follow_up_date<t) over.push(l); else if(l.follow_up_date===t) dueT.push(l);
   });
-  timed.sort((a,b)=>a.at-b.at||a.l.id-b.l.id); over.sort((a,b)=>dueRank(a)-dueRank(b)||a.id-b.id); dueT.sort((a,b)=>a.id-b.id);
+  timed.sort((a,b)=>a.at-b.at||a.l.id-b.l.id); over.sort((a,b)=>dueRank(a)-dueRank(b)||qOrd(a,b)); dueT.sort(qOrd);
   const fresh=live.filter(l=>l.status==='new').length;
   const rows=[...timed.map(({l,at})=>hRow(l,clockOf(at),at<=now?'late':'',relTime(at))),
     ...over.map(l=>hRow(l,'Late','late',`${-dayDiff(l.follow_up_date)}d overdue`)),
@@ -2490,7 +2492,7 @@ function renderHome(){
   const max=Math.max(1,...STAGES.map(g=>by[g.k]));
   hSet('#hPipeB',STAGES.map(g=>{ const n=by[g.k]; return `<button type="button" class="hbar" data-hgo="stage:${g.k}" style="--c:${g.c}" aria-label="${esc(g.l)}: ${n}. Open it in Pipeline"><span class="hb-l">${esc(g.l)}</span><span class="hb-t"><b style="width:${n?Math.max(3,Math.round(Math.sqrt(n/max)*100)):0}%"></b></span><em>${n}</em></button>`; }).join(''));
   // pinned notes, newest pin first
-  const pins=mine.filter(l=>l.pinned_at).sort((a,b)=>String(b.pinned_at).localeCompare(String(a.pinned_at))||a.id-b.id);
+  const pins=mine.filter(l=>l.pinned_at).sort((a,b)=>String(b.pinned_at).localeCompare(String(a.pinned_at))||qOrd(a,b));
   hSet('#hPinsS',pins.length?String(pins.length):'');
   hSet('#hPinsB',pins.length?`<div class="hpins">${pins.slice(0,4).map(hPin).join('')}</div>${pins.length>4?`<button type="button" class="h-all" data-hgo="pins">See all ${pins.length} in Pipeline${I(P.chev,13,2.6)}</button>`:''}`
     :'<div class="hempty sm">Pin a lead to keep its note here. Tap the pin on its card or in its panel.</div>');
